@@ -63,6 +63,7 @@ CONVERT_JOBS = int(ENV("CONVERT_JOBS", "2"))  # FLAC conversions at once (the Pi
 MARGIN = 1024**3  # keep 1 GiB free
 COVERS_ONLINE = ENV("COVERS_ONLINE", "0") == "1"  # PRIVACY: sends artist + album names to Deezer
 DEEZER_SEARCH = ENV("DEEZER_SEARCH_URL", "https://api.deezer.com/search/album")
+DEEZER_PACING = float(ENV("DEEZER_PACING_S", "0.5"))  # --cover: pause between albums (Deezer: 50 requests / 5 s)
 USER_AGENT = "jukepi-import-torrent-albums"
 
 
@@ -209,8 +210,9 @@ class Unreadable(Exception):
 
 def norm(s):
     """'Le Chant des Sirènes (Deluxe)' -> 'lechantdessirenes': letters and digits only, lowercase, no accents,
-    bracketed parts removed."""
+    bracketed parts and a leading 'YYYY - ' removed."""
     s = re.sub(r"[\[(][^\])]*[\])]", "", s or "")
+    s = re.sub(r"^\s*\d{4}\s*-\s*", "", s)
     return "".join(c for c in unicodedata.normalize("NFKD", s).casefold() if c.isalnum())
 
 
@@ -470,30 +472,48 @@ def main():
     return 0
 
 
+def album_files(d):
+    """(audio files, images) of an album folder: its own files and those of its CD1/CD2... sub-folders, like the
+    music server (another sub-folder is another album)."""
+    dirs = [d] + [os.path.join(d, s) for s in sorted(os.listdir(d)) if DISC_DIR.match(s) and os.path.isdir(os.path.join(d, s))]
+    files = [os.path.join(x, f) for x in dirs for f in sorted(os.listdir(x)) if os.path.isfile(os.path.join(x, f))]
+    return [f for f in files if f.lower().endswith(AUDIO)], [f for f in files if f.lower().endswith(IMAGES)]
+
+
 def cover_main(folders):
     """--cover DIR...: downloads the missing cover of album folders already in the library, then rescans.
-    Artist and album come from the tags, else from the folder names (<Artist>/<Album>)."""
+    A CD1/CD2 folder stands for its parent. Artist and album come from the tags, else from the folder names
+    (<Artist>/<Album>)."""
     added = False
+    seen = set()
     for d in folders:
         d = os.path.abspath(d)
+        if DISC_DIR.match(os.path.basename(d)):
+            d = os.path.dirname(d)
+        if d in seen:
+            continue
+        seen.add(d)
         if not os.path.isdir(d):
             warn(f"not a folder: {d}")
             continue
-        tracks = sorted(os.path.join(p, f) for p, _, fs in os.walk(d) for f in fs if f.lower().endswith(AUDIO))
+        tracks, images = album_files(d)
         if not tracks:
             warn(f"no MP3/FLAC file in {d}")
             continue
-        if any(f.lower().endswith(IMAGES) for p, _, fs in os.walk(d) for f in fs):
+        if images:
             log(f"already has a cover image: {d}")
             continue
-        items = [(f, read_tags(f)) for f in tracks]
-        tagged = Counter(t["album"] for _, t in items if t["album"]).most_common(1)
-        artist = main_artist(items) or os.path.basename(os.path.dirname(d))
-        album = tagged[0][0] if tagged else os.path.basename(d)
         if has_picture(tracks[0]):
             log(f"the files hold a cover already: {d}")
             continue
+        items = [(f, read_tags(f)) for f in tracks]
+        tagged = Counter(t["album"] for _, t in items if t["album"]).most_common(1)
+        parent = os.path.dirname(d)
+        at_root = os.path.realpath(parent) == os.path.realpath(MUSIC_ROOT)  # <root>/<Artist> holding the tracks
+        artist = main_artist(items) or os.path.basename(d if at_root else parent)
+        album = tagged[0][0] if tagged else os.path.basename(d)
         added |= add_online_cover(d, artist, album, tracks)
+        time.sleep(DEEZER_PACING)
     if added:
         request_scan()
     return 0

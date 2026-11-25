@@ -113,7 +113,8 @@ it (`<Artist>/<Album>/`), and starts a rescan. The server plays MP3 only: FLAC f
   saved as `cover.jpg`). **This sends the artist and album names of these albums to `api.deezer.com`.** Only an
   exact match is kept (same artist and title, ignoring case, accents and brackets); otherwise the album stays
   without a cover. For an album already in the library, by hand (no need for `COVERS_ONLINE`):
-  `jukepi-import-torrent-albums --cover "/mnt/music/music/<Artist>/<Album>"` (several folders allowed; rescans).
+  `jukepi-import-torrent-albums --cover "/mnt/music/music/<Artist>/<Album>"` (several folders allowed, a `CD1`
+  folder stands for its album, one album every 0.5 s; rescans at the end).
 - `jukepi-torrent-albums.path` runs it as soon as the list changes; `jukepi-torrent-albums.timer` every 30 minutes
   (entries that had to wait). Paths are variables at the top of the script (`DOWNLOADS`, `CONTAINER_DOWNLOADS`,
   `FINISHED_LIST`, `DONE_LIST`, `MUSIC_ROOT`, `STAGING`, `SCAN_URL`, `VARIOUS_ARTISTS`), overridable in

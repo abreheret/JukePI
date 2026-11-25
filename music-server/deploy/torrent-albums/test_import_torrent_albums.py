@@ -95,6 +95,8 @@ class OnlineCover(unittest.TestCase):
         self.assertEqual(M.norm("Le Chant des Sirènes (Deluxe)"), "lechantdessirenes")
         self.assertEqual(M.norm("AC/DC"), M.norm("AC_DC"))  # folder names are NTFS-safe
         self.assertEqual(M.norm("[Live]"), "")
+        self.assertEqual(M.norm("1997 - Bästard"), "bastard")
+        self.assertEqual(M.norm("1999"), "1999")
 
     def test_exact_match_only(self):
         url = self.m.deezer_cover_url("ORELSAN", "Le Chant Des Sirènes")
@@ -364,6 +366,7 @@ class OnlineCoverEndToEnd(Library):
             "DOWNLOADS": self.downloads, "CONTAINER_DOWNLOADS": "/downloads", "FINISHED_LIST": self.finished,
             "DONE_LIST": self.done, "MUSIC_ROOT": self.music, "STAGING": os.path.join(self.root, "incoming"),
             "SCAN_URL": "http://127.0.0.1:9/scan", "REQUIRE_MOUNTED": "0", "DEEZER_SEARCH_URL": self.deezer.search,
+            "DEEZER_PACING_S": "0",
         }
 
     def tearDown(self):
@@ -393,16 +396,27 @@ class OnlineCoverEndToEnd(Library):
         self.assertIn("Orelsan/Le Chant Des Sirènes/folder.jpg", self.files())
         self.assertEqual(self.deezer.queries, [])
 
+    def library_mp3(self, rel, **tags):
+        self.make_mp3("x/t.mp3", **tags)
+        os.makedirs(os.path.dirname(os.path.join(self.music, rel)), exist_ok=True)
+        shutil.move(os.path.join(self.downloads, "x", "t.mp3"), os.path.join(self.music, rel))
+
     def test_cover_option_on_a_library_album(self):
         album = os.path.join(self.music, "Orelsan", "Le Chant Des Sirènes")
-        self.make_mp3("x/01-raelsan.mp3", artist="Orelsan", album="Le Chant Des Sirènes")
-        os.makedirs(album)
-        shutil.move(os.path.join(self.downloads, "x", "01-raelsan.mp3"), album)
+        self.library_mp3("Orelsan/Le Chant Des Sirènes/CD1/01-raelsan.mp3", artist="Orelsan", album="Le Chant Des Sirènes")
         m = load(self.env)  # --cover is asked by hand: COVERS_ONLINE not needed
-        m.cover_main([album])
+        m.cover_main([os.path.join(album, "CD1")])  # a CD folder stands for the album folder
         self.assertTrue(os.path.exists(os.path.join(album, "cover.jpg")))
         m.cover_main([album])  # has one now: no new request
         self.assertEqual(len(self.deezer.queries), 1)
+
+    def test_cover_option_ignores_other_albums_images(self):
+        # tracks right in the artist folder, another album (with its cover) in a sub-folder
+        self.library_mp3("Orelsan/01.mp3", artist="Orelsan", album="Le Chant Des Sirènes")
+        self.library_mp3("Orelsan/Other/01.mp3", artist="Orelsan", album="Other")
+        touch(os.path.join(self.music, "Orelsan", "Other", "cover.jpg"))
+        load(self.env).cover_main([os.path.join(self.music, "Orelsan")])
+        self.assertTrue(os.path.exists(os.path.join(self.music, "Orelsan", "cover.jpg")))
 
 
 if __name__ == "__main__":
