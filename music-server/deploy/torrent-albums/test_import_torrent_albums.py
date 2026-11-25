@@ -1,12 +1,17 @@
 """Tests for import-torrent-albums.py:  python3 -m unittest discover -s music-server/deploy/torrent-albums
-The end-to-end test needs ffmpeg/ffprobe (skipped without)."""
+The end-to-end tests need ffmpeg/ffprobe (skipped without). Online covers are tested against a fake Deezer
+server on 127.0.0.1: nothing is sent to the internet."""
 
+import http.server
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -35,6 +40,96 @@ def touch(path, data=b"x"):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
         f.write(data)
+
+
+JPEG = b"\xff\xd8\xff\xe0" + bytes(4000)
+
+
+class FakeDeezer:
+    """Answers /search/album with `albums` [(title, artist)] whatever the query, and /cover<i>.jpg with `image`."""
+
+    def __init__(self, albums, image=JPEG):
+        self.albums, self.image, self.queries = albums, image, []
+        fake = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                url = urllib.parse.urlsplit(self.path)
+                if url.path == "/search/album":
+                    fake.queries.append(urllib.parse.parse_qs(url.query)["q"][0])
+                    data = [{"title": t, "artist": {"name": a}, "cover_xl": f"{fake.base}/cover{i}.jpg"}
+                            for i, (t, a) in enumerate(fake.albums)]
+                    body, kind = json.dumps({"data": data}).encode(), "application/json"
+                else:
+                    body, kind = fake.image, "image/jpeg"
+                self.send_response(200)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.search = self.base + "/search/album"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class OnlineCover(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.deezer = FakeDeezer([("Le Chant des sirènes (Deluxe)", "Orelsan"), ("Le Chant des sirènes", "Orelsan")])
+        self.m = load({"DEEZER_SEARCH_URL": self.deezer.search})
+
+    def tearDown(self):
+        self.deezer.close()
+        shutil.rmtree(self.dir)
+
+    def test_norm(self):
+        self.assertEqual(M.norm("Le Chant des Sirènes (Deluxe)"), "lechantdessirenes")
+        self.assertEqual(M.norm("AC/DC"), M.norm("AC_DC"))  # folder names are NTFS-safe
+        self.assertEqual(M.norm("[Live]"), "")
+
+    def test_exact_match_only(self):
+        url = self.m.deezer_cover_url("ORELSAN", "Le Chant Des Sirènes")
+        self.assertEqual(url, self.deezer.base + "/cover0.jpg")  # brackets ignored: first one wins
+        self.assertEqual(self.deezer.queries[0], 'artist:"ORELSAN" album:"Le Chant Des Sirènes"')
+        self.assertIsNone(self.m.deezer_cover_url("Orelsan", "Civilisation"))
+        self.assertIsNone(self.m.deezer_cover_url("Someone Else", "Le Chant Des Sirènes"))
+
+    def test_saves_cover(self):
+        track = os.path.join(self.dir, "01.mp3")
+        touch(track)
+        self.assertTrue(self.m.add_online_cover(self.dir, "Orelsan", "Le Chant Des Sirènes", [track]))
+        with open(os.path.join(self.dir, "cover.jpg"), "rb") as f:
+            self.assertEqual(f.read(), JPEG)
+
+    def test_no_request_for_compilations(self):
+        track = os.path.join(self.dir, "01.mp3")
+        touch(track)
+        self.assertFalse(self.m.add_online_cover(self.dir, "Various Artists", "Le Chant Des Sirènes", [track]))
+        self.assertEqual(self.deezer.queries, [])
+
+    def test_not_an_image(self):
+        self.deezer.image = b"<html>error</html>" * 100
+        track = os.path.join(self.dir, "01.mp3")
+        touch(track)
+        self.assertFalse(self.m.add_online_cover(self.dir, "Orelsan", "Le Chant Des Sirènes", [track]))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "cover.jpg")))
+
+    def test_server_down(self):
+        self.deezer.close()
+        self.deezer = FakeDeezer([])  # closed again in tearDown
+        self.m.DEEZER_SEARCH = "http://127.0.0.1:9/search/album"
+        track = os.path.join(self.dir, "01.mp3")
+        touch(track)
+        self.assertFalse(self.m.add_online_cover(self.dir, "Orelsan", "Le Chant Des Sirènes", [track]))
 
 
 class Names(unittest.TestCase):
@@ -138,8 +233,9 @@ class Planning(unittest.TestCase):
         self.assertEqual(self.plan("x.mp3"), [("Someone", "Real Album", ".", 1, False)])
 
 
-@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg not installed")
-class EndToEnd(unittest.TestCase):
+class Library(unittest.TestCase):
+    """Temporary downloads folder and library, with helpers (no test of its own)."""
+
     def setUp(self):
         self.root = tempfile.mkdtemp()
         j = lambda *p: os.path.join(self.root, *p)
@@ -169,6 +265,9 @@ class EndToEnd(unittest.TestCase):
     def files(self):
         return sorted(os.path.relpath(os.path.join(d, f), self.music) for d, _, fs in os.walk(self.music) for f in fs)
 
+
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg not installed")
+class EndToEnd(Library):
     def test_import(self):
         t = "Oasis - Definitely Maybe (1994) [MP3]"
         self.make_mp3(f"{t}/CD1/01 - Rock.mp3", artist="Oasis", album="Definitely Maybe")
@@ -254,6 +353,56 @@ class EndToEnd(unittest.TestCase):
         self.finish("Air - Moon Safari")
         self.m.main()
         self.assertEqual(self.files(), ["Air/Moon Safari/mine.mp3"])
+
+
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg not installed")
+class OnlineCoverEndToEnd(Library):
+    def setUp(self):
+        super().setUp()
+        self.deezer = FakeDeezer([("Le Chant des sirènes", "Orelsan")])
+        self.env = {
+            "DOWNLOADS": self.downloads, "CONTAINER_DOWNLOADS": "/downloads", "FINISHED_LIST": self.finished,
+            "DONE_LIST": self.done, "MUSIC_ROOT": self.music, "STAGING": os.path.join(self.root, "incoming"),
+            "SCAN_URL": "http://127.0.0.1:9/scan", "REQUIRE_MOUNTED": "0", "DEEZER_SEARCH_URL": self.deezer.search,
+        }
+
+    def tearDown(self):
+        self.deezer.close()
+        super().tearDown()
+
+    def test_import_fetches_a_missing_cover(self):
+        t = "Orelsan - Le Chant Des Sirenes (2011)"
+        self.make_mp3(f"{t}/01-raelsan.mp3", artist="Orelsan", album="Le Chant Des Sirènes")
+        self.finish(t)
+        load({**self.env, "COVERS_ONLINE": "0"}).main()  # off by default: nothing sent
+        self.assertEqual(self.deezer.queries, [])
+        self.assertEqual(self.files(), ["Orelsan/Le Chant Des Sirènes/01-raelsan.mp3"])
+        shutil.rmtree(os.path.join(self.music, "Orelsan"))
+        os.remove(self.done)
+        load({**self.env, "COVERS_ONLINE": "1"}).main()
+        self.assertEqual(self.files(), ["Orelsan/Le Chant Des Sirènes/01-raelsan.mp3",
+                                        "Orelsan/Le Chant Des Sirènes/cover.jpg"])
+        self.assertEqual(len(self.deezer.queries), 1)
+
+    def test_import_keeps_the_torrent_cover(self):
+        t = "Orelsan - Le Chant Des Sirenes (2011)"
+        self.make_mp3(f"{t}/01-raelsan.mp3", artist="Orelsan", album="Le Chant Des Sirènes")
+        touch(os.path.join(self.downloads, t, "folder.jpg"))
+        self.finish(t)
+        load({**self.env, "COVERS_ONLINE": "1"}).main()
+        self.assertIn("Orelsan/Le Chant Des Sirènes/folder.jpg", self.files())
+        self.assertEqual(self.deezer.queries, [])
+
+    def test_cover_option_on_a_library_album(self):
+        album = os.path.join(self.music, "Orelsan", "Le Chant Des Sirènes")
+        self.make_mp3("x/01-raelsan.mp3", artist="Orelsan", album="Le Chant Des Sirènes")
+        os.makedirs(album)
+        shutil.move(os.path.join(self.downloads, "x", "01-raelsan.mp3"), album)
+        m = load(self.env)  # --cover is asked by hand: COVERS_ONLINE not needed
+        m.cover_main([album])
+        self.assertTrue(os.path.exists(os.path.join(album, "cover.jpg")))
+        m.cover_main([album])  # has one now: no new request
+        self.assertEqual(len(self.deezer.queries), 1)
 
 
 if __name__ == "__main__":

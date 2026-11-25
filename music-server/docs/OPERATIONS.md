@@ -108,6 +108,12 @@ it (`<Artist>/<Album>/`), and starts a rescan. The server plays MP3 only: FLAC f
   through a staging folder on the music disk and one rename, so a scan never sees half an album. Free space is
   checked first. Each torrent is handled once (`~/.local/state/jukepi/imported-torrents.txt`): deleting the torrent
   keeps the music, deleting the album does not bring it back. Nothing happens while a disk is unmounted.
+- Missing covers (optional, off by default): with `COVERS_ONLINE=1` in `/etc/music-server/torrent-albums.env`, an
+  album that has no image in the torrent and no picture inside its files gets its cover from Deezer (1000×1000,
+  saved as `cover.jpg`). **This sends the artist and album names of these albums to `api.deezer.com`.** Only an
+  exact match is kept (same artist and title, ignoring case, accents and brackets); otherwise the album stays
+  without a cover. For an album already in the library, by hand (no need for `COVERS_ONLINE`):
+  `jukepi-import-torrent-albums --cover "/mnt/music/music/<Artist>/<Album>"` (several folders allowed; rescans).
 - `jukepi-torrent-albums.path` runs it as soon as the list changes; `jukepi-torrent-albums.timer` every 30 minutes
   (entries that had to wait). Paths are variables at the top of the script (`DOWNLOADS`, `CONTAINER_DOWNLOADS`,
   `FINISHED_LIST`, `DONE_LIST`, `MUSIC_ROOT`, `STAGING`, `SCAN_URL`, `VARIOUS_ARTISTS`), overridable in

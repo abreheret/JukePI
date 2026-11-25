@@ -23,6 +23,11 @@ ones qBittorrent sees (CONTAINER_DOWNLOADS, e.g. /downloads/...), mapped here to
 - Nothing happens while one of the disks is not mounted; the entries wait for the next run.
 - A torrent with an audio file that cannot be read (missing data, e.g. after a disk failure) is not imported at
   all: it is retried at each run until the files are whole again (force a recheck in qBittorrent).
+- Optional, OFF by default (COVERS_ONLINE=1): an album with no cover image in the torrent and no picture inside its
+  files gets its cover from Deezer, saved as cover.jpg. PRIVACY: this sends the artist and album names to
+  api.deezer.com. Only an exact match is accepted (same artist and title, ignoring case, accents and brackets).
+- `--cover DIR...` downloads the missing cover of albums already in the library (asked by hand: works without
+  COVERS_ONLINE), then rescans.
 """
 
 import json
@@ -32,7 +37,9 @@ import shutil
 import subprocess
 import sys
 import time
+import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 import contextlib
@@ -54,6 +61,9 @@ AUDIO = (".mp3", ".flac")
 MP3_BITRATE = ENV("MP3_BITRATE", "320k")
 CONVERT_JOBS = int(ENV("CONVERT_JOBS", "2"))  # FLAC conversions at once (the Pi has other work)
 MARGIN = 1024**3  # keep 1 GiB free
+COVERS_ONLINE = ENV("COVERS_ONLINE", "0") == "1"  # PRIVACY: sends artist + album names to Deezer
+DEEZER_SEARCH = ENV("DEEZER_SEARCH_URL", "https://api.deezer.com/search/album")
+USER_AGENT = "jukepi-import-torrent-albums"
 
 
 def log(msg):
@@ -195,6 +205,72 @@ class Unreadable(Exception):
     """Audio files of a torrent that cannot be read (yet): the torrent is retried at the next run."""
 
 
+# ---------- online cover ----------
+
+def norm(s):
+    """'Le Chant des Sirènes (Deluxe)' -> 'lechantdessirenes': letters and digits only, lowercase, no accents,
+    bracketed parts removed."""
+    s = re.sub(r"[\[(][^\])]*[\])]", "", s or "")
+    return "".join(c for c in unicodedata.normalize("NFKD", s).casefold() if c.isalnum())
+
+
+def get_url(url, timeout=15):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read(20 * 2**20)
+
+
+def deezer_cover_url(artist, album):
+    """URL of the 1000x1000 cover of the Deezer album with the same artist and title, or None."""
+    want_artist, want_album = norm(artist), norm(album)
+    if not want_artist or not want_album:
+        return None
+    q_artist, q_album = (s.replace('"', " ") for s in (artist, album))
+    for q in (f'artist:"{q_artist}" album:"{q_album}"', f"{q_artist} {q_album}"):
+        data = json.loads(get_url(DEEZER_SEARCH + "?" + urllib.parse.urlencode({"q": q, "limit": 25})) or b"{}")
+        if "error" in data:
+            raise OSError(f"Deezer answered {data['error']}")
+        for a in data.get("data") or []:
+            url = a.get("cover_xl") or a.get("cover_big")
+            if url and norm(a.get("title")) == want_album and norm((a.get("artist") or {}).get("name")) == want_artist:
+                return url
+    return None
+
+
+def has_picture(path):
+    """True when the audio file holds a picture (embedded cover)."""
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=index", "-of", "csv=p=0", path],
+            capture_output=True, text=True, timeout=30, check=False,
+        ).stdout
+        return bool(out.strip())
+    except (subprocess.SubprocessError, OSError):
+        return False
+
+
+def add_online_cover(folder, artist, album, tracks):
+    """Downloads the album's cover from Deezer into folder/cover.jpg when its first track has no embedded picture.
+    Never fails: a problem is logged and the album stays without a cover. Returns True when a cover was saved."""
+    if artist in (VARIOUS, "Unknown Artist") or album == "Unknown Album" or not tracks or has_picture(tracks[0]):
+        return False
+    try:
+        url = deezer_cover_url(artist, album)
+        if not url:
+            log(f"no cover found on Deezer for {artist}/{album}")
+            return False
+        data = get_url(url)
+        if not data.startswith(b"\xff\xd8") or len(data) < 1024:  # a JPEG, not an error page
+            raise OSError("not a JPEG image")
+        with open(os.path.join(folder, "cover.jpg"), "wb") as f:
+            f.write(data)
+    except (OSError, ValueError) as e:  # network, HTTP, JSON
+        warn(f"cover of {artist}/{album} not downloaded: {e}")
+        return False
+    log(f"cover downloaded from Deezer: {artist}/{album}")
+    return True
+
+
 # ---------- copy ----------
 
 def mount_point(path):
@@ -304,6 +380,8 @@ def copy_album(artist, album, base, tracks, copy_images=True):
             shutil.rmtree(stage, ignore_errors=True)
             warn(f"no track could be imported for {artist}/{album}")
             return "failed"
+        if COVERS_ONLINE and not images:
+            add_online_cover(stage, artist, album, [f for f in tracks if f not in failed])
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         os.rename(stage, dest)
     except OSError:
@@ -392,5 +470,38 @@ def main():
     return 0
 
 
+def cover_main(folders):
+    """--cover DIR...: downloads the missing cover of album folders already in the library, then rescans.
+    Artist and album come from the tags, else from the folder names (<Artist>/<Album>)."""
+    added = False
+    for d in folders:
+        d = os.path.abspath(d)
+        if not os.path.isdir(d):
+            warn(f"not a folder: {d}")
+            continue
+        tracks = sorted(os.path.join(p, f) for p, _, fs in os.walk(d) for f in fs if f.lower().endswith(AUDIO))
+        if not tracks:
+            warn(f"no MP3/FLAC file in {d}")
+            continue
+        if any(f.lower().endswith(IMAGES) for p, _, fs in os.walk(d) for f in fs):
+            log(f"already has a cover image: {d}")
+            continue
+        items = [(f, read_tags(f)) for f in tracks]
+        tagged = Counter(t["album"] for _, t in items if t["album"]).most_common(1)
+        artist = main_artist(items) or os.path.basename(os.path.dirname(d))
+        album = tagged[0][0] if tagged else os.path.basename(d)
+        if has_picture(tracks[0]):
+            log(f"the files hold a cover already: {d}")
+            continue
+        added |= add_online_cover(d, artist, album, tracks)
+    if added:
+        request_scan()
+    return 0
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--cover"] and sys.argv[2:]:
+        sys.exit(cover_main(sys.argv[2:]))
+    if sys.argv[1:]:
+        sys.exit(f"usage: {os.path.basename(sys.argv[0])} [--cover ALBUM_FOLDER...]")
     sys.exit(main())

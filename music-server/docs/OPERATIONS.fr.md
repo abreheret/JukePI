@@ -117,6 +117,14 @@ téléchargements.
   demi-album. La place libre est vérifiée avant. Chaque torrent n'est traité qu'une fois
   (`~/.local/state/jukepi/imported-torrents.txt`) : supprimer le torrent garde la musique, supprimer l'album ne le
   fait pas revenir. Rien ne se passe tant qu'un disque n'est pas monté.
+- Pochettes manquantes (facultatif, désactivé par défaut) : avec `COVERS_ONLINE=1` dans
+  `/etc/music-server/torrent-albums.env`, un album sans image dans le torrent ni pochette intégrée à ses fichiers
+  reçoit sa pochette depuis Deezer (1000×1000, enregistrée en `cover.jpg`). **Cela envoie les noms d'artiste et
+  d'album de ces albums à `api.deezer.com`.** Seule une correspondance exacte est retenue (même artiste et même titre,
+  sans tenir compte de la casse, des accents ni des parenthèses) ; sinon l'album reste sans pochette. Pour un album
+  déjà dans la bibliothèque, à la main (sans besoin de `COVERS_ONLINE`) :
+  `jukepi-import-torrent-albums --cover "/mnt/music/music/<Artiste>/<Album>"` (plusieurs dossiers possibles ; relance
+  un scan).
 - `jukepi-torrent-albums.path` le lance dès que la liste change ; `jukepi-torrent-albums.timer` toutes les 30 minutes
   (entrées qui ont dû attendre). Les chemins sont des variables en tête du script (`DOWNLOADS`,
   `CONTAINER_DOWNLOADS`, `FINISHED_LIST`, `DONE_LIST`, `MUSIC_ROOT`, `STAGING`, `SCAN_URL`, `VARIOUS_ARTISTS`),
