@@ -79,6 +79,10 @@ Fonctionne et sert au quotidien sur l'installation de l'auteur (une bibliothèqu
 
 Le code a été développé avec l'aide de [Claude](https://claude.ai) (Anthropic), modèles Sonnet et Opus.
 
+## Projets liés
+
+- [MoniPI](https://github.com/abreheret/MoniPI), du même auteur : moniteur léger pour une Raspberry Pi qui sert de serveur à la maison. Il garde un long historique du processeur, de la mémoire et des lectures et écritures disque du serveur JukePI, vérifie que son API répond, suit les imports d'albums, et peut démarrer ou arrêter le serveur depuis une page web.
+
 ## Licence et marques
 
 Publié sous [licence MIT](LICENSE). *Denon* et *HEOS* sont des marques de leurs propriétaires ; ce projet est indépendant et n'est ni affilié à eux ni approuvé par eux.

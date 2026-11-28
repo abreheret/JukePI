@@ -79,6 +79,10 @@ Working and used day to day on the author's setup (a 43,794-track library, a Pi 
 
 The code was developed with the help of [Claude](https://claude.ai) (Anthropic), models Sonnet and Opus.
 
+## Related projects
+
+- [MoniPI](https://github.com/abreheret/MoniPI), by the same author: a lightweight monitor for a Raspberry Pi home server. It keeps a long history of the JukePI server's CPU, memory and disk reads and writes, checks that its API answers, follows the album imports, and can start or stop the server from a web page.
+
 ## Licence and trademarks
 
 Released under the [MIT licence](LICENSE). *Denon* and *HEOS* are trademarks of their respective owners; this project is independent and not affiliated with or endorsed by them.
