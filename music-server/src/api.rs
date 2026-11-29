@@ -342,11 +342,13 @@ fn merged_artists(c: &Connection) -> rusqlite::Result<Vec<(String, String, i64)>
     let mut st = c.prepare("SELECT artist_key, COUNT(*) FROM albums WHERE artist_key IS NOT NULL GROUP BY artist_key")?;
     let totals: std::collections::HashMap<String, i64> =
         st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?.collect::<Result<_, _>>()?;
-    // key -> (most used spelling, its count)
+    // key -> (most used spelling, its count). On a tie the accented spelling wins ("Boré" over "Bore"), then the
+    // first in alphabetical order.
+    let rank = |name: &str, n: i64| (n, name.chars().filter(|c| !c.is_ascii()).count(), std::cmp::Reverse(name.to_lowercase()));
     let mut by_key: std::collections::HashMap<String, (String, i64)> = std::collections::HashMap::new();
     for (name, n) in rows {
         let e = by_key.entry(recommend::artist_key(&name)).or_insert((name.clone(), 0));
-        if n > e.1 || (n == e.1 && name.to_lowercase() < e.0.to_lowercase()) {
+        if rank(&name, n) > rank(&e.0, e.1) {
             *e = (name, n);
         }
     }
@@ -997,5 +999,21 @@ mod tests {
         record_play(&c, 999).unwrap(); // unknown album: ignored
         let n: i64 = c.query_row("SELECT COUNT(*) FROM album_plays", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 2);
+    }
+
+    #[test]
+    fn spellings_with_and_without_accents_are_one_artist() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(db::SCHEMA).unwrap();
+        let albums = [(1, "Matthieu Bore"), (2, "Matthieu Boré"), (3, "Noir Desir"), (4, "Noir Désir"), (5, "Noir Désir")];
+        for (id, artist) in albums {
+            c.execute(
+                "INSERT INTO albums(id, dir, dir_name, name, artist, artist_key, artist_count) VALUES(?1, ?2, ?2, ?2, ?3, ?4, 1)",
+                params![id, format!("d{id}"), artist, recommend::artist_key(artist)],
+            )
+            .unwrap();
+        }
+        let got: Vec<(String, i64)> = merged_artists(&c).unwrap().into_iter().map(|(name, _, n)| (name, n)).collect();
+        assert_eq!(got, vec![("Matthieu Boré".to_string(), 2), ("Noir Désir".to_string(), 3)], "a tie goes to the accented spelling");
     }
 }

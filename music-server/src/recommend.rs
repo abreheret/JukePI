@@ -77,9 +77,12 @@ fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
-/// Comparable form of an artist name: "The Beatles" == "beatles", "Simon & Garfunkel" == "simon and garfunkel".
+/// Comparable form of an artist name: "The Beatles" == "beatles", "Simon & Garfunkel" == "simon and garfunkel",
+/// "Noir Désir" == "Noir Desir", and a mangled "BorÃ©" (UTF-8 read as Latin-1) == "Boré".
 pub fn norm_artist(s: &str) -> String {
-    let lower = s.trim().to_lowercase().replace('&', " and ");
+    let fixed = crate::text::fix_mojibake(s);
+    let s = fixed.as_deref().unwrap_or(s);
+    let lower: String = s.trim().to_lowercase().replace('&', " and ").chars().map(crate::text::fold).collect();
     let lower = lower.strip_prefix("the ").unwrap_or(&lower);
     online::normalize(lower)
 }
@@ -516,6 +519,13 @@ mod tests {
         assert_eq!(artist_key("The Beatles"), artist_key("Beatles"));
         assert_ne!(artist_key("Queen"), artist_key("Queen + Paul Rodgers"));
         assert_eq!(artist_key("!!!"), "!!!");
+        // Accents and mangled accents: one artist, not three.
+        assert_eq!(artist_key("Matthieu Boré"), artist_key("Matthieu Bore"));
+        assert_eq!(artist_key("Matthieu Boré"), artist_key("Matthieu BorÃ©"));
+        assert_eq!(artist_key("Noir Désir"), artist_key("NOIR DESIR"));
+        assert_eq!(artist_key("Cesária Évora"), artist_key("Cesaria Evora"));
+        assert_eq!(artist_key("Ásgeir Trausti"), artist_key("Asgeir Trausti"));
+        assert_eq!(artist_key("Françoise Hardy"), artist_key("Francoise Hardy"));
     }
 
     #[test]

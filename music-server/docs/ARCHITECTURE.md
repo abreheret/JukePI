@@ -90,7 +90,9 @@ Query: the user's text is split into words (alphanumeric characters only, 8 word
 
 Artists come from `albums.artist` (the folder's main artist), compilations excluded; an artist who only appears on compilation tracks is found through those tracks.
 
-**One artist, one entry**: `albums.artist_key` is the artist's name without case, accents, punctuation or a leading "The" (`recommend::artist_key`), so "Queen"/"QUEEN" and "AC/DC"/"Ac-Dc"/"ACDC" are one artist. `/artists` and the search show the most used spelling with the albums of all of them, and `/albums?artist=` filters on the key. The column is filled at start-up and after every scan.
+**One artist, one entry**: `albums.artist_key` is the artist's name without case, accents, punctuation or a leading "The" (`recommend::artist_key`), so "Queen"/"QUEEN", "AC/DC"/"Ac-Dc"/"ACDC" and "Noir Désir"/"Noir Desir" are one artist. On a tie, `/artists` shows the accented spelling. `/artists` and the search show the most used spelling with the albums of all of them, and `/albums?artist=` filters on the key. The column is filled at start-up and after every scan.
+
+**Mangled accents**: some tags were written in UTF-8 and read as Latin-1, so "Boré" became "BorÃ©". The scanner repairs them when it reads a file (`text::fix_mojibake`, only when the whole text reads back as valid UTF-8), and at start-up `scan::repair_mojibake` repairs the tracks indexed before. The files themselves are not touched.
 
 **Typos** (`fuzzy.rs`): when the full-text search finds fewer than 3 results (or no artist), close matches are added after the exact ones. Every word of the query must be within an edit distance (insertions, deletions, substitutions, swapped letters) of 1 for 4-6 letters and 2 from 7 letters, short words must be exact, the last word may be unfinished, and the words of a name also count glued together ("acdc"). Artists are matched in about a millisecond; albums and tracks need a pass over the index (about half a second for 43,794 tracks on a Pi), so they are only scanned when almost nothing was found. The answer carries `fuzzy: true` so the app can say "close matches".
 

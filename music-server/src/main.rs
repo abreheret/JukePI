@@ -14,6 +14,7 @@ mod scan;
 mod scrobble;
 mod search;
 mod suggest;
+mod text;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -35,7 +36,10 @@ async fn main() -> anyhow::Result<()> {
     let bind = env_or("MUSIC_BIND", "0.0.0.0:8765");
 
     let conn = db::open(&db_path)?; // create schema before serving
-    scan::refresh_artist_keys(&conn)?; // after an upgrade: fills the new column
+    if let Err(e) = scan::repair_mojibake(&conn) {
+        tracing::warn!("repair of mangled accents failed: {e:#}");
+    }
+    scan::refresh_artist_keys(&conn)?; // after an upgrade (column or key rules): every key recomputed
     drop(conn);
     info!("root={} db={} bind={}", root.display(), db_path.display(), bind);
 

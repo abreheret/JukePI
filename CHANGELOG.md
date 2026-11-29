@@ -8,6 +8,10 @@
 - **Albums downloaded by a torrent client join the library by themselves**, filed as `<Artist>/<Album>/` from their tags like the rest of the library (`Various Artists` for compilations, CD1/CD2 kept, several albums per torrent). `music-server/deploy/torrent-albums/` copies each finished qBittorrent download that contains MP3 or FLAC files (music and covers only; FLAC converted to MP3 320k with tags and cover), never overwrites an album already there, imports each torrent once (deleting the torrent keeps the music) and starts a rescan. See docs/OPERATIONS.md.
 - The scanner follows symbolic links (albums stored elsewhere can be linked into the library).
 
+### Fixed
+- **One artist, whatever the accents.** "Matthieu Boré" and "Matthieu Bore", "Noir Désir" and "Noir Desir" were listed as separate artists, each with only some of the albums. Accents are now ignored when spellings are merged, and on a tie the accented spelling is shown.
+- **Mangled accents in tags are repaired** ("Matthieu BorÃ©" becomes "Matthieu Boré", "Je serai lÃ" becomes "Je serai là"): in the index, at start-up, for the tracks already there, and by the scanner for new files. The files on the disk are not modified.
+
 ## 0.3.0 - 2026-11-14
 
 ### Added

@@ -10,7 +10,7 @@ pub fn words(s: &str) -> Vec<Vec<char>> {
     let mut out: Vec<Vec<char>> = vec![];
     let mut cur: Vec<char> = vec![];
     for c in s.chars().flat_map(|c| c.to_lowercase()) {
-        let c = fold(c);
+        let c = crate::text::fold(c);
         if c.is_alphanumeric() {
             cur.push(c);
         } else if !cur.is_empty() {
@@ -21,20 +21,6 @@ pub fn words(s: &str) -> Vec<Vec<char>> {
         out.push(cur);
     }
     out
-}
-
-fn fold(c: char) -> char {
-    match c {
-        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
-        'ç' => 'c',
-        'è' | 'é' | 'ê' | 'ë' => 'e',
-        'ì' | 'í' | 'î' | 'ï' => 'i',
-        'ñ' => 'n',
-        'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
-        'ù' | 'ú' | 'û' | 'ü' => 'u',
-        'ý' | 'ÿ' => 'y',
-        c => c,
-    }
 }
 
 /// Edit distance with adjacent swaps (optimal string alignment), `None` as soon as it exceeds `max`.

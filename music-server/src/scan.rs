@@ -138,8 +138,45 @@ pub fn repair_durations(root: PathBuf, db_path: PathBuf) {
     });
 }
 
+/// A tag value as stored: trimmed, empty means none, a mangled "BorÃ©" (UTF-8 read as Latin-1) repaired to "Boré".
 fn clean(s: Option<impl AsRef<str>>) -> Option<String> {
-    s.map(|v| v.as_ref().trim().to_string()).filter(|v| !v.is_empty())
+    // Repaired before trimming: the A0 byte of a final "à" reads as a no-break space.
+    s.map(|v| crate::text::fix_mojibake(v.as_ref()).unwrap_or_else(|| v.as_ref().to_string()).trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// Tags indexed before `clean` repaired mangled accents ("BorÃ©" for "Boré") are repaired in the index, then the
+/// album fields, the artist keys and the search index follow. The files are not touched. Run at start-up: once the
+/// index is clean there is nothing left to do.
+pub fn repair_mojibake(conn: &Connection) -> Result<usize> {
+    type Row = (i64, String, Option<String>, Option<String>, Option<String>);
+    let rows: Vec<Row> = conn
+        .prepare("SELECT id, title, artist, album_tag, genre FROM tracks")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .collect::<Result<_, _>>()?;
+    let fix = |s: Option<&str>| s.and_then(crate::text::fix_mojibake);
+    let mut repaired = 0;
+    conn.execute_batch("BEGIN")?;
+    for (id, title, artist, album, genre) in &rows {
+        let (t, a, al, g) = (fix(Some(title)), fix(artist.as_deref()), fix(album.as_deref()), fix(genre.as_deref()));
+        if t.is_none() && a.is_none() && al.is_none() && g.is_none() {
+            continue;
+        }
+        conn.execute(
+            "UPDATE tracks SET title=COALESCE(?1, title), artist=COALESCE(?2, artist), album_tag=COALESCE(?3, album_tag),
+               genre=COALESCE(?4, genre) WHERE id=?5",
+            params![t, a, al, g, id],
+        )?;
+        repaired += 1;
+    }
+    conn.execute_batch("COMMIT")?;
+    if repaired > 0 {
+        refresh_albums(conn)?;
+        refresh_artist_keys(conn)?;
+        crate::search::rebuild_if_needed(conn, true)?;
+        info!("mangled accents repaired in {repaired} tracks");
+    }
+    Ok(repaired)
 }
 
 fn parse_tags(path: &Path, fallback_title: &str) -> (Parsed, bool) {
@@ -415,4 +452,38 @@ fn refresh_albums(conn: &Connection) -> Result<()> {
                             GROUP BY album_tag ORDER BY COUNT(*) DESC, album_tag LIMIT 1), dir_name);",
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mangled_accents_already_indexed_are_repaired() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(db::SCHEMA).unwrap();
+        c.execute("INSERT INTO albums(id, dir, dir_name, name) VALUES(1, 'A/Live', 'Live', 'Live')", []).unwrap();
+        for (id, title, artist) in [(1, "Ya Ya", "Matthieu BorÃ©"), (2, "CÅ“ur", "Matthieu BorÃ©"), (3, "Café", "Matthieu Boré")] {
+            c.execute(
+                "INSERT INTO tracks(id, path, album_id, title, artist, album_tag, size, mtime) VALUES(?1, ?2, 1, ?3, ?4, 'Live au Duc', 1, 1)",
+                params![id, format!("A/Live/{id}.mp3"), title, artist],
+            )
+            .unwrap();
+        }
+        assert_eq!(repair_mojibake(&c).unwrap(), 2);
+        let tracks: Vec<(String, String)> =
+            c.prepare("SELECT title, artist FROM tracks ORDER BY id").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<Result<_, _>>().unwrap();
+        assert_eq!(tracks[1], ("Cœur".to_string(), "Matthieu Boré".to_string()));
+        assert_eq!(tracks[2], ("Café".to_string(), "Matthieu Boré".to_string()), "a correct track is left alone");
+        let (artist, key): (String, String) = c.query_row("SELECT artist, artist_key FROM albums WHERE id=1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((artist.as_str(), key.as_str()), ("Matthieu Boré", "matthieubore"));
+        assert_eq!(repair_mojibake(&c).unwrap(), 0, "nothing left on the next start");
+    }
+
+    #[test]
+    fn tag_values_are_cleaned() {
+        assert_eq!(clean(Some("  Matthieu BorÃ© ")).as_deref(), Some("Matthieu Boré"));
+        assert_eq!(clean(Some("   ")), None);
+        assert_eq!(clean(None::<&str>), None);
+    }
 }
