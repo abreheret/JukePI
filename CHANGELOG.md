@@ -2,7 +2,7 @@
 
 🇫🇷 Le journal des modifications est en anglais ; la documentation existe en français (`*.fr.md`).
 
-## Unreleased
+## 0.3.1 - 2026-11-29
 
 ### Added
 - **Albums downloaded by a torrent client join the library by themselves**, filed as `<Artist>/<Album>/` from their tags like the rest of the library (`Various Artists` for compilations, CD1/CD2 kept, several albums per torrent). `music-server/deploy/torrent-albums/` copies each finished qBittorrent download that contains MP3 or FLAC files (music and covers only; FLAC converted to MP3 320k with tags and cover), never overwrites an album already there, imports each torrent once (deleting the torrent keeps the music) and starts a rescan. See docs/OPERATIONS.md.
@@ -12,6 +12,10 @@
 - **One artist, whatever the accents.** "Matthieu Boré" and "Matthieu Bore", "Noir Désir" and "Noir Desir" were listed as separate artists, each with only some of the albums. Accents are now ignored when spellings are merged, and on a tie the accented spelling is shown.
 - **Mangled accents in tags are repaired** ("Matthieu BorÃ©" becomes "Matthieu Boré", "Je serai lÃ" becomes "Je serai là"): in the index, at start-up, for the tracks already there, and by the scanner for new files. The files on the disk are not modified.
 - **Offline, the app merges the spellings of one artist too** (accents, case, punctuation, a leading "The"), like the server: the downloaded albums of "Matthieu Boré" and "Matthieu Bore", or "AC/DC" and "Ac-Dc", are under one artist. First unit tests of the app: `./gradlew testDebugUnitTest`.
+- **An album or track id is never given again after a delete.** The app caches covers and keeps downloads by id: a reused id could show another album's cover or claim another album is downloaded. An existing index is converted once at start-up, every id kept.
+
+### Upgrading
+- Update the server and the app (0.3.1 both); either one alone is fine too. Install the APK over 0.3.0 (same signing key, downloaded albums stay). The server needs no manual migration: at its first start the index is converted (ids) and mangled accents are repaired, which can take a few seconds more than usual.
 
 ## 0.3.0 - 2026-11-14
 
