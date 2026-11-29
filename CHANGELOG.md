@@ -11,6 +11,7 @@
 ### Fixed
 - **One artist, whatever the accents.** "Matthieu Boré" and "Matthieu Bore", "Noir Désir" and "Noir Desir" were listed as separate artists, each with only some of the albums. Accents are now ignored when spellings are merged, and on a tie the accented spelling is shown.
 - **Mangled accents in tags are repaired** ("Matthieu BorÃ©" becomes "Matthieu Boré", "Je serai lÃ" becomes "Je serai là"): in the index, at start-up, for the tracks already there, and by the scanner for new files. The files on the disk are not modified.
+- **Offline, the app merges the spellings of one artist too** (accents, case, punctuation, a leading "The"), like the server: the downloaded albums of "Matthieu Boré" and "Matthieu Bore", or "AC/DC" and "Ac-Dc", are under one artist. First unit tests of the app: `./gradlew testDebugUnitTest`.
 
 ## 0.3.0 - 2026-11-14
 
